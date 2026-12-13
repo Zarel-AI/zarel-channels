@@ -1,0 +1,80 @@
+{
+    "name": "@zarel-ai/channel-port",
+    "version": "0.1.0",
+    "description": "Duplex channel-adapter port for Zarel Channels: transport descriptors, address namespaces, the PartyRef pseudonymizer, and the wire DTOs a BYO gateway author implements against.",
+    "license": "Apache-2.0",
+    "author": "Zarel AI",
+    "homepage": "https://zarel.ai",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/Zarel-AI/zarel-channels.git",
+        "directory": "packages/channel-port"
+    },
+    "keywords": [
+        "channels",
+        "adapter",
+        "transport",
+        "pseudonym",
+        "whatsapp",
+        "zarel"
+    ],
+    "main": "./dist/index.js",
+    "module": "./dist/index.mjs",
+    "types": "./dist/index.d.ts",
+    "exports": {
+        ".": {
+            "import": {
+                "types": "./dist/index.d.mts",
+                "default": "./dist/index.mjs"
+            },
+            "require": {
+                "types": "./dist/index.d.ts",
+                "default": "./dist/index.js"
+            }
+        },
+        "./package.json": "./package.json"
+    },
+    "files": [
+        "dist",
+        "README.md",
+        "LICENSE"
+    ],
+    "engines": {
+        "node": ">=22.12.0"
+    },
+    "sideEffects": false,
+    "publishConfig": {
+        "access": "public"
+    },
+    "scripts": {
+        "prepack": "npm run build",
+        "build": "tsc --noEmit && tsup",
+        "typecheck": "tsc --noEmit",
+        "test": "jest"
+    },
+    "tsup": {
+        "entry": [
+            "src/index.ts"
+        ],
+        "format": [
+            "cjs",
+            "esm"
+        ],
+        "dts": true,
+        "sourcemap": true,
+        "clean": true,
+        "treeshake": true
+    },
+    "dependencies": {
+        "zod": "^4.4.3"
+    },
+    "devDependencies": {
+        "@jest/globals": "^30.2.0",
+        "@types/jest": "^30.0.0",
+        "@types/node": "^24.19.4",
+        "jest": "^30.2.0",
+        "ts-jest": "^29.4.9",
+        "tsup": "9.0.0",
+        "typescript": "^6.0.3"
+    }
+}

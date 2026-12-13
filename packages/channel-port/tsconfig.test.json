@@ -1,0 +1,28 @@
+// Typechecks this package's TEST files, which `tsconfig.json` excludes.
+//
+// Why a second config rather than widening the first, and what a package gains
+// by having one at all: see `runtime/packages/data-access/tsconfig.test.json`,
+// which carries the full rationale once. The short version — `jest.config.cjs`
+// uses `ts-jest` under `isolatedModules`, which TRANSPILES and never checks, so
+// a package whose `tsconfig.json` excludes its tests has them checked by no tool
+// in the repo, and a test double that has drifted from the shape production
+// reads is invisible BY CONSTRUCTION.
+//
+// Run by `npm run typecheck:all` (scripts/toolchain/typecheck-all.js) and required by the
+// `lint-tests-are-typechecked` gate in `lint:arch`.
+{
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+        "noEmit": true,
+        "types": ["jest", "node"],
+        // Widen from `./src` so `tests/` is inside the project root.
+        "rootDir": "."
+    },
+    "include": [
+        "src/**/*",
+        "tests/**/*"
+    ],
+    "exclude": [
+        "node_modules"
+    ]
+}

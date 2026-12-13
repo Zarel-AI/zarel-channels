@@ -1,0 +1,67 @@
+{
+    "name": "@zarel-ai/channels",
+    "version": "0.1.0",
+    "description": "Zarel Channels edge machinery + first-party channel adapters (WhatsApp Cloud API). A headless conversation client over the @zarel-ai/sdk duplex surface — the single governed ingress.",
+    "license": "Apache-2.0",
+    "author": "Zarel AI",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/Zarel-AI/zarel-channels.git",
+        "directory": "packages/channels"
+    },
+    "keywords": [
+        "channels",
+        "adapter",
+        "whatsapp",
+        "conversation",
+        "zarel"
+    ],
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "default": "./dist/index.js"
+        },
+        "./installed-transports": {
+            "types": "./dist/installed-transports.d.ts",
+            "default": "./dist/installed-transports.js"
+        },
+        "./installed-deliveries": {
+            "types": "./dist/installed-deliveries.d.ts",
+            "default": "./dist/installed-deliveries.js"
+        }
+    },
+    "files": [
+        "dist",
+        "README.md",
+        "LICENSE"
+    ],
+    "engines": {
+        "node": ">=22.12.0"
+    },
+    "scripts": {
+        "prepack": "npm run build",
+        "build": "tsc",
+        "typecheck": "tsc --noEmit",
+        "pretest": "node ../../scripts/ensure-built.mjs",
+        "test": "jest"
+    },
+    "dependencies": {
+        "@zarel-ai/channel-port": "^0.1.0",
+        "@zarel-ai/egress-http": "^0.1.0",
+        "@zarel-ai/sdk": "^0.8.0",
+        "nodemailer": "10.1.7"
+    },
+    "devDependencies": {
+        "@jest/globals": "^30.2.0",
+        "@types/jest": "^30.0.0",
+        "@types/node": "^24.19.4",
+        "jest": "^30.2.0",
+        "ts-jest": "^29.4.9",
+        "typescript": "^6.0.3"
+    },
+    "publishConfig": {
+        "access": "public"
+    }
+}
