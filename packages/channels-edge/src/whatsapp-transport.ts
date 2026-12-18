@@ -53,8 +53,8 @@ export const whatsapp: TransportFactory = ({ scope, custody, duplex, http, graph
             const challenge = query['hub.challenge'];
             if (query['hub.mode'] !== 'subscribe' || challenge === undefined || !CHALLENGE_SHAPE.test(challenge)) return { status: 403 };
             const provided = query['hub.verify_token'];
-            const expected = (await custody.webhook(scope)).settings['verify_token'];
-            if (provided === undefined || expected === undefined || !same(provided, expected)) return { status: 403 };
+            const expected = (await custody.webhook(scope)).handshakeVerifier;
+            if (provided === undefined || expected === null || !same(provided, expected)) return { status: 403 };
             return { status: 200, body: challenge };
         },
         sender: adapter,

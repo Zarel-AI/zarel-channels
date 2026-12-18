@@ -5,7 +5,7 @@
  * exactly when it carries deliveries.
  */
 import { describe, it, expect } from '@jest/globals';
-import { TransportDescriptorSchema, UNDELIVERED_REASONS, WEB_SESSION_DESCRIPTOR, PRINCIPAL_DIRECT_DESCRIPTOR } from '../src/index';
+import { CredentialFieldRoleSchema, TransportDescriptorSchema, UNDELIVERED_REASONS, WEB_SESSION_DESCRIPTOR, PRINCIPAL_DIRECT_DESCRIPTOR, credentialRoleIsSecret } from '../src/index';
 
 const BASE = {
     transport: 'probe', namespace: 'email', delivery_constraint_class: 'deliverability', initiation: { kind: 'any' }, reachable_by: [], template_fields: [], attestation: ['runtime'],
@@ -61,6 +61,19 @@ describe('TransportDescriptor.credential: what a tenant connects a provider with
         expect(TransportDescriptorSchema.safeParse({ ...CONV, credential: [TOKEN, GENERATED, { field: 'x', role: 'other' }] }).success).toBe(false);
     });
 
+    it('declares at most one handshake verifier, and only when the transport receives deliveries', () => {
+        const HANDSHAKE = { field: 'verify_token', role: 'handshake_verifier' };
+        const META = [TOKEN, { field: 'app_secret', role: 'verifier' }, HANDSHAKE];
+        expect(TransportDescriptorSchema.safeParse({ ...CONV, credential: META }).success).toBe(true);
+        expect(TransportDescriptorSchema.safeParse({ ...CONV, credential: [...META, { field: 'other_token', role: 'handshake_verifier' }] }).success).toBe(false);
+        expect(TransportDescriptorSchema.safeParse({ ...BASE, carries: ['notification'], credential: [{ field: 'password', role: 'token' }, HANDSHAKE] }).success).toBe(false);
+    });
+
+    it('every role but a setting is a secret: asked without showing it, sealed, and never answered back', () => {
+        expect(CredentialFieldRoleSchema.options.filter((role) => credentialRoleIsSecret(role))).toEqual(['token', 'verifier', 'generated_verifier', 'handshake_verifier']);
+        expect(credentialRoleIsSecret('setting')).toBe(false);
+    });
+
     it('a transport that carries no conversation declares none', () => {
         expect(TransportDescriptorSchema.safeParse({ ...BASE, carries: ['delivery'], delivery_kind: 'email', credential: [TOKEN, GENERATED] }).success).toBe(false);
     });
@@ -98,8 +111,10 @@ describe('TransportDescriptor.initiation', () => {
     });
 
     it('declares the template fields its provider requires, closed and required', () => {
-        expect(TransportDescriptorSchema.safeParse({ ...CONV, template_fields: ['category'] }).success).toBe(true);
-        expect(TransportDescriptorSchema.safeParse({ ...CONV, template_fields: ['footer'] }).success).toBe(false);
+        expect(TransportDescriptorSchema.safeParse({ ...CONV, template_fields: [{ field: 'category', values: ['one', 'two'] }] }).success).toBe(true);
+        expect(TransportDescriptorSchema.safeParse({ ...CONV, template_fields: [{ field: 'footer', values: ['one'] }] }).success).toBe(false);
+        expect(TransportDescriptorSchema.safeParse({ ...CONV, template_fields: [{ field: 'category', values: [] }] }).success).toBe(false);
+        expect(TransportDescriptorSchema.safeParse({ ...CONV, template_fields: [{ field: 'category', values: ['a'] }, { field: 'category', values: ['b'] }] }).success).toBe(false);
         const { template_fields: _omitted, ...without } = CONV;
         expect(TransportDescriptorSchema.safeParse(without).success).toBe(false);
     });

@@ -10,6 +10,7 @@
  * the installed set, zero runtime change).
  */
 import { TransportDescriptorSchema, WHATSAPP_USER_ID_NAMESPACE, type TransportDescriptor } from '@zarel-ai/channel-port';
+import { WHATSAPP_TEMPLATE_CATEGORIES } from './infrastructure/whatsapp/whatsapp-template-categories.js';
 import { ACCESS_TOKEN_FORM, PHONE_NUMBER_ID_FORM, WABA_ID_FORM } from './infrastructure/whatsapp/whatsapp-graph-client.js';
 
 export const WHATSAPP_CLOUD_DESCRIPTOR: TransportDescriptor = TransportDescriptorSchema.parse({
@@ -21,7 +22,7 @@ export const WHATSAPP_CLOUD_DESCRIPTOR: TransportDescriptor = TransportDescripto
     initiation: { kind: 'windowed_template', window_hours: 24 },
     reachable_by: ['phone'],
     // Meta files a template under a category, and takes it under no other.
-    template_fields: ['category'],
+    template_fields: [{ field: 'category', values: [...WHATSAPP_TEMPLATE_CATEGORIES] }],
     // The country of the number, when the adapter knows it (a business-scoped user ID alone says none).
     locale_hint: 'country',
     attestation: ['channel_provider', 'runtime'],
@@ -38,7 +39,8 @@ export const WHATSAPP_CLOUD_DESCRIPTOR: TransportDescriptor = TransportDescripto
         { field: 'phone_number_id', role: 'setting', form: PHONE_NUMBER_ID_FORM },
         // The account that owns the templates: the adapter submits each template of the contract to it and reads its approval from it.
         { field: 'waba_id', role: 'setting', form: WABA_ID_FORM },
-        { field: 'verify_token', role: 'setting' },
+        // A secret: whoever knows it completes Meta's verification of the tenant's webhook address.
+        { field: 'verify_token', role: 'handshake_verifier' },
     ],
     version: 1,
 });

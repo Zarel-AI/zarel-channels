@@ -49,7 +49,7 @@ function build(over: { scope?: EdgeScope; custody?: Partial<EdgeRuntimeOptions['
         custody: {
             scopes: async () => [over.scope ?? SCOPE],
             edgeCredential: async () => ({ credential: 'a.b.c', expires_at: '2099-01-01T00:00:00Z' }),
-            webhook: async () => ({ secret: SECRET, settings: {} }),
+            webhook: async () => ({ secret: SECRET, handshakeVerifier: null, settings: {} }),
             sendCredential: async () => ({ token: BOT_TOKEN, settings: {} }),
             registration: async () => ({ botToken: BOT_TOKEN, webhookSecret: SECRET, settings: {} }),
             introduce: async (_s, address) => { introduced.push(address); return 'ref-1'; },
@@ -210,8 +210,8 @@ describe('the channels edge, for a WhatsApp number', () => {
     const MESSAGE = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ id: '1', changes: [{ field: 'messages', value: { messaging_product: 'whatsapp', messages: [{ from_user_id: USER_ID, id: 'wamid.IN', type: 'text', timestamp: '1700000000', text: { body: 'una muzzarella' } }] } }] }] });
     const sign = (body: string): string => `sha256=${createHmac('sha256', APP_SECRET).update(body, 'utf8').digest('hex')}`;
     const waCustody = (over: Partial<EdgeRuntimeOptions['custody']> = {}): Partial<EdgeRuntimeOptions['custody']> => ({
-        webhook: async () => ({ secret: APP_SECRET, settings: { verify_token: VERIFY_TOKEN, phone_number_id: '1055' } }),
-        sendCredential: async () => ({ token: 'EAAGtoken', settings: { phone_number_id: '1055', waba_id: '2077', verify_token: VERIFY_TOKEN } }),
+        webhook: async () => ({ secret: APP_SECRET, handshakeVerifier: VERIFY_TOKEN, settings: { phone_number_id: '1055', waba_id: '2077' } }),
+        sendCredential: async () => ({ token: 'EAAGtoken', settings: { phone_number_id: '1055', waba_id: '2077' } }),
         ...over,
     });
     const get = (base: string, query: string, host = 'acme.zarel.local', path = '/channels/pizzeria/webhook'): Promise<{ status: number; body: string }> =>
@@ -244,7 +244,7 @@ describe('the channels edge, for a WhatsApp number', () => {
         const { edge, calls, sent, logs } = build({
             scope: WA_SCOPE, templates: [template],
             botAnswer: { status: 200, body: JSON.stringify({ id: '555', status: 'PENDING' }) },
-            custody: waCustody({ sendCredential: async () => ({ token: 'EAAGtoken', settings: { phone_number_id: '1055', waba_id: '2077', verify_token: VERIFY_TOKEN } }) }),
+            custody: waCustody({ sendCredential: async () => ({ token: 'EAAGtoken', settings: { phone_number_id: '1055', waba_id: '2077' } }) }),
         });
         await serve(edge);
         try {
@@ -281,6 +281,14 @@ describe('the channels edge, for a WhatsApp number', () => {
             expect(logs.filter(([event]) => event === 'webhook_verified')).toHaveLength(1);
             expect(logs.filter(([event, fields]) => event === 'webhook_refused' && fields?.['status'] === 403).length).toBeGreaterThanOrEqual(3);
             expect((await get(base, `hub.mode=subscribe&hub.verify_token=${VERIFY_TOKEN}&hub.challenge=1`, 'other.zarel.local')).status).toBe(404);
+        } finally { stop(edge); }
+    });
+
+    it('reads the verify token only as the handshake verifier custody hands the verification: a value under the settings verifies nothing', async () => {
+        const { edge } = build({ scope: WA_SCOPE, custody: waCustody({ webhook: async () => ({ secret: APP_SECRET, handshakeVerifier: null, settings: { verify_token: VERIFY_TOKEN } }) }) });
+        const base = await serve(edge);
+        try {
+            expect((await get(base, `hub.mode=subscribe&hub.verify_token=${VERIFY_TOKEN}&hub.challenge=1`)).status).toBe(403);
         } finally { stop(edge); }
     });
 
