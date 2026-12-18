@@ -41,6 +41,7 @@ export {
     AudienceSchema,
     CarriesSchema,
     CredentialFieldRoleSchema,
+    credentialRoleIsSecret,
     CredentialFieldSchema,
     DeliveryKindSchema,
     DeliveryConstraintClassSchema,
@@ -49,6 +50,8 @@ export {
     LocaleHintKindSchema,
     MessageIdShapeSchema,
     TransportDescriptorSchema,
+    TemplateFieldSchema,
+    type TemplateField,
     TransportIdSchema,
     UNDELIVERED_REASONS,
     UndeliveredReasonSchema,
@@ -59,6 +62,7 @@ export type {
     UndeliveredReason,
     TransportDescriptor,
     CredentialField,
+    CredentialFieldRole,
 } from './descriptor.js';
 
 export { ChannelEgressAuditSchema, ChannelNameSchema, ChannelIngressAuditSchema, ContentRefSchema, DeliveryModeSchema, DirectiveCorrelationSchema, DirectiveSchema, DirectiveTemplateRefSchema, LocaleHintQuerySchema, MintRequestSchema, NonAddressStringSchema, ProviderStatusSchema, SendingRequestSchema, SendReportSchema, SendResultSchema, SendResultStatusSchema, TemplateApprovalReportSchema, TemplateApprovalSchema } from './wire.js';

@@ -37,9 +37,11 @@ export interface BotRegistration {
     readonly settings: CredentialSettings;
 }
 
-/** What verifies a delivery of the channel. */
+/** What verifies a delivery of the channel, and the provider's verification of its address. */
 export interface WebhookCredential {
     readonly secret: string;
+    /** What the provider presents when it verifies the webhook address (Meta's verify token), or null for a transport that has no such handshake. */
+    readonly handshakeVerifier: string | null;
     readonly settings: CredentialSettings;
 }
 
@@ -94,14 +96,16 @@ export class CustodyClient {
         return { credential, expires_at: expiresAt };
     }
 
-    /** What verifies a provider's webhook for the channel: the secret it must present or sign with, and the transport's settings (a handshake's token). */
+    /** What verifies a provider's webhook for the channel: the secret it must present or sign with, the token it presents when it verifies the address, and the transport's settings. */
     async webhook(scope: EdgeScope): Promise<WebhookCredential> {
-        const { webhook_secret: secret, settings } = await this.post('/webhook', { tenant: scope.tenant, channel: scope.channel, transport: scope.transport });
+        const { webhook_secret: secret, handshake_verifier: handshakeVerifier, settings } = await this.post('/webhook', { tenant: scope.tenant, channel: scope.channel, transport: scope.transport });
         if (typeof secret !== 'string' || secret === '') throw new CustodyRefusedError('fault', 200);
-        return { secret, settings: settingsOf(settings) };
+        if (handshakeVerifier === null) return { secret, handshakeVerifier: null, settings: settingsOf(settings) };
+        if (typeof handshakeVerifier !== 'string' || handshakeVerifier === '') throw new CustodyRefusedError('fault', 200);
+        return { secret, handshakeVerifier, settings: settingsOf(settings) };
     }
 
-    /** What calls the provider for the channel: the token that sends, and the transport's settings (a number's id). */
+    /** What calls the provider for the channel: the token that sends, and the transport's settings (a number's id), never a handshake's verifier. */
     async sendCredential(scope: EdgeScope): Promise<SendCredential> {
         const { bot_token: token, settings } = await this.post('/send', { tenant: scope.tenant, channel: scope.channel, transport: scope.transport });
         if (typeof token !== 'string' || token === '') throw new CustodyRefusedError('fault', 200);

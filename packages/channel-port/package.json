@@ -1,6 +1,6 @@
 {
     "name": "@zarel-ai/channel-port",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "Duplex channel-adapter port for Zarel Channels: transport descriptors, address namespaces, the PartyRef pseudonymizer, and the wire DTOs a BYO gateway author implements against.",
     "license": "Apache-2.0",
     "author": "Zarel AI",
@@ -48,7 +48,7 @@
     },
     "scripts": {
         "prepack": "npm run build",
-        "build": "tsc --noEmit && tsup",
+        "build": "tsc --noEmit && tsup && dts-bundle-generator --config dts-bundle-generator.config.cjs",
         "typecheck": "tsc --noEmit",
         "test": "jest"
     },
@@ -60,7 +60,6 @@
             "cjs",
             "esm"
         ],
-        "dts": true,
         "sourcemap": true,
         "clean": true,
         "treeshake": true
@@ -72,6 +71,7 @@
         "@jest/globals": "^30.2.0",
         "@types/jest": "^30.0.0",
         "@types/node": "^24.19.4",
+        "dts-bundle-generator": "9.5.1",
         "jest": "^30.2.0",
         "ts-jest": "^29.4.9",
         "tsup": "9.0.0",

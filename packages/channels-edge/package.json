@@ -1,6 +1,6 @@
 {
     "name": "@zarel-ai/channels-edge",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "description": "The channels edge: a DB-less process that admits a provider's webhooks for the channels a tenant connected a bot to, drives each conversation through the Zarel SDK's single governed ingress, and sends the replies the runtime hands it as directives. It holds no database credential and no key, and imports nothing of the private runtime.",
     "license": "Apache-2.0",
     "author": "Zarel AI",
@@ -44,10 +44,10 @@
         "build:dev": "tsc -p dev/tsconfig.json"
     },
     "dependencies": {
-        "@zarel-ai/channels": "^0.1.0",
-        "@zarel-ai/edge-kit": "^0.1.0",
-        "@zarel-ai/egress-http": "^0.1.0",
-        "@zarel-ai/sdk": "^0.8.0"
+        "@zarel-ai/channels": "^0.2.0",
+        "@zarel-ai/edge-kit": "^0.1.1",
+        "@zarel-ai/egress-http": "^0.1.1",
+        "@zarel-ai/sdk": "^0.9.0"
     },
     "devDependencies": {
         "@jest/globals": "^30.2.0",

@@ -20,6 +20,7 @@ import { canonicalizeWhatsAppUserId, countryOfPhone, deriveIdempotencyKey } from
 import type { ChannelDirectiveContent } from '@zarel-ai/sdk';
 import { ZarelAPIError, type ChannelProviderStatus } from '@zarel-ai/sdk';
 import type { ChannelDuplexClient, DirectiveSender, DirectiveSendOutcome, PartyLocaleHint } from '../../duplex-client.js';
+import { WHATSAPP_TEMPLATE_CATEGORIES, type WhatsAppTemplateCategory } from './whatsapp-template-categories.js';
 import { templateStatusOf } from './whatsapp-graph-client.js';
 
 /**
@@ -63,7 +64,7 @@ export type WhatsAppTemplateStatus = 'pending' | 'approved' | 'paused' | 'reject
 export interface WhatsAppTemplateSubmission {
     readonly name: string;
     readonly language: string;
-    readonly category: 'utility' | 'marketing' | 'authentication';
+    readonly category: WhatsAppTemplateCategory;
     readonly body: string;
     readonly variables: ReadonlyArray<{ readonly name: string; readonly example?: string }>;
 }
@@ -480,14 +481,15 @@ export class WhatsAppAdapter implements DirectiveSender {
         for (const template of templates) {
             const name = providerTemplateName(template.template_id, template.version);
             // A version with no category cannot be submitted: publish refuses it for this transport, so this is a stale row.
-            if (template.category === undefined) continue;
+            const category = WHATSAPP_TEMPLATE_CATEGORIES.find((accepted) => accepted === template.category);
+            if (category === undefined) continue;
             // The provider holds one template per locale the contract has a body in, each under the language code this adapter maps it to.
             for (const entry of template.locales) {
                 const language = metaLanguageOf(entry.locale);
                 if (language === undefined) continue;
                 let answer = entry.submitted
                     ? await graph.templateStatus(name, language)
-                    : await graph.submitTemplate({ name, language, category: template.category, body: entry.body, variables: template.variables });
+                    : await graph.submitTemplate({ name, language, category, body: entry.body, variables: template.variables });
                 if (answer.outcome === 'refused' && !entry.submitted) answer = await graph.templateStatus(name, language);
                 const report = answer.outcome === 'known'
                     ? { status: answer.status, provider_template_id: answer.providerTemplateId }

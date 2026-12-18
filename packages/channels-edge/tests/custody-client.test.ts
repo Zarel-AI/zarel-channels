@@ -29,7 +29,7 @@ describe('the channels edge asks custody under its own secret', () => {
         const { server, client, seen } = await custody({
             [`${B}/scopes`]: { status: 200, json: { scopes: [SCOPE] } },
             [`${B}/credential`]: { status: 200, json: { credential: 'a.b.c', expires_at: '2027-01-01T00:00:00Z' } },
-            [`${B}/webhook`]: { status: 200, json: { webhook_secret: 'whs', settings: { verify_token: 'v' } } },
+            [`${B}/webhook`]: { status: 200, json: { webhook_secret: 'whs', handshake_verifier: 'v', settings: { phone_number_id: '1055' } } },
             [`${B}/send`]: { status: 200, json: { bot_token: 'tok', settings: { phone_number_id: '1055' } } },
             [`${B}/registration`]: { status: 200, json: { bot_token: 'tok', webhook_secret: 'whs', settings: {} } },
             [`${B}/party/introduce`]: { status: 200, json: { party_ref: 'ref' } },
@@ -40,7 +40,7 @@ describe('the channels edge asks custody under its own secret', () => {
         try {
             expect(await client.scopes()).toEqual([SCOPE]);
             expect(await client.edgeCredential('acme', 'pizzeria')).toEqual({ credential: 'a.b.c', expires_at: '2027-01-01T00:00:00Z' });
-            expect(await client.webhook(SCOPE)).toEqual({ secret: 'whs', settings: { verify_token: 'v' } });
+            expect(await client.webhook(SCOPE)).toEqual({ secret: 'whs', handshakeVerifier: 'v', settings: { phone_number_id: '1055' } });
             expect(await client.sendCredential(SCOPE)).toEqual({ token: 'tok', settings: { phone_number_id: '1055' } });
             expect(await client.registration(SCOPE)).toEqual({ botToken: 'tok', webhookSecret: 'whs', settings: {} });
             expect(await client.introduce(SCOPE, '42')).toBe('ref');

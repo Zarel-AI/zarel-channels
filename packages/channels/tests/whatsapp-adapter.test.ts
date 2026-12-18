@@ -94,7 +94,7 @@ describe('the credential a tenant connects its Meta app with', () => {
             { field: 'app_secret', role: 'verifier' },
             { field: 'phone_number_id', role: 'setting', form: PHONE_NUMBER_ID_FORM },
             { field: 'waba_id', role: 'setting', form: WABA_ID_FORM },
-            { field: 'verify_token', role: 'setting' },
+            { field: 'verify_token', role: 'handshake_verifier' },
         ]);
     });
 });

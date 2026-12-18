@@ -86,9 +86,21 @@ export type DeliveryKind = z.infer<typeof DeliveryKindSchema>;
  * - `token`: what calls the provider (a bot token, an access token); the credential is answered masked as its last four characters;
  * - `verifier`: what proves a delivery is the provider's, supplied by the tenant (the provider's own app secret);
  * - `generated_verifier`: the same, chosen by custody at every write, never supplied (a webhook secret the edge registers);
- * - `setting`: any other value the provider's calls need (a number's id, the token of a verification handshake).
+ * - `handshake_verifier`: what the provider presents when it verifies the webhook address before any delivery (Meta's verify
+ *   token), supplied by the tenant: whoever knows it can complete that handshake for the tenant's address, so it is a secret,
+ *   and custody hands it only to the edge's verification;
+ * - `setting`: any other value the provider's calls need, which is no secret (a number's id, an account's id).
  */
-export const CredentialFieldRoleSchema = z.enum(['token', 'verifier', 'generated_verifier', 'setting']);
+export const CredentialFieldRoleSchema = z.enum(['token', 'verifier', 'generated_verifier', 'handshake_verifier', 'setting']);
+export type CredentialFieldRole = z.infer<typeof CredentialFieldRoleSchema>;
+
+/**
+ * Whether a field of the role holds a secret: every role but a `setting`. The route that takes a credential marks such a
+ * field secret, so the credential catalogue tells a client to ask for it without showing it; custody answers no field back.
+ */
+export function credentialRoleIsSecret(role: CredentialFieldRole): boolean {
+    return role !== 'setting';
+}
 
 export const CredentialFieldSchema = z
     .object({
@@ -108,6 +120,15 @@ export type CredentialField = z.infer<typeof CredentialFieldSchema>;
 export const LocaleHintKindSchema = z.enum(['country', 'language']);
 export type LocaleHintKind = z.infer<typeof LocaleHintKindSchema>;
 
+/** One field of a channel template a transport takes, and the values it accepts of it. */
+export const TemplateFieldSchema = z
+    .object({
+        field: z.enum(['category']),
+        values: z.array(z.string().regex(/^[a-z][a-z0-9-]*$/)).min(1),
+    })
+    .strict();
+export type TemplateField = z.infer<typeof TemplateFieldSchema>;
+
 export const TransportDescriptorSchema = z
     .object({
         transport: TransportIdSchema,
@@ -121,11 +142,11 @@ export const TransportDescriptorSchema = z
          */
         reachable_by: z.array(z.enum(['phone', 'email'])),
         /**
-         * The fields of a channel template its provider requires and a contract's template must therefore state: the
-         * provider takes a template only under a category. Publish refuses a template missing one, reading this
-         * and naming no transport. Empty: the transport sends no template.
+         * The fields of a channel template its provider takes, each with the values it accepts (WhatsApp files a template under
+         * a `category`). A field it lists is required of every template of a channel on it; a field it does not list is refused.
+         * Publish judges both reading this, and names no transport. Empty: the transport takes no field of a template.
          */
-        template_fields: z.array(z.enum(['category'])),
+        template_fields: z.array(TemplateFieldSchema).refine((fields) => new Set(fields.map((f) => f.field)).size === fields.length, { message: 'a transport lists a template field once' }),
         /**
          * What the transport can say of a person's language, which its adapter attaches to the party when it has it: the
          * country of a WhatsApp number, a Telegram `language_code`. Present exactly when it can; the runtime maps the hint to a
@@ -164,6 +185,10 @@ export const TransportDescriptorSchema = z
         d.credential.filter((f) => f.role === 'token').length === 1
         && d.credential.filter((f) => f.role === 'verifier' || f.role === 'generated_verifier').length === (d.carries.includes('conversation') ? 1 : 0)
     ), { message: 'a credential declares exactly one token, and exactly one verifier when the transport receives deliveries (a notification transport receives none)', path: ['credential'] })
+    .refine((d) => d.credential === undefined || d.credential.filter((f) => f.role === 'handshake_verifier').length <= (d.carries.includes('conversation') ? 1 : 0), {
+        message: 'a credential declares at most one handshake verifier, and none when the transport receives no deliveries',
+        path: ['credential'],
+    })
     .refine((d) => d.credential === undefined || new Set(d.credential.map((f) => f.field)).size === d.credential.length, {
         message: 'a credential field is declared twice',
         path: ['credential'],

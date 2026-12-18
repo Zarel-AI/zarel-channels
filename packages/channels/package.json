@@ -1,6 +1,6 @@
 {
     "name": "@zarel-ai/channels",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "Zarel Channels edge machinery + first-party channel adapters (WhatsApp Cloud API). A headless conversation client over the @zarel-ai/sdk duplex surface — the single governed ingress.",
     "license": "Apache-2.0",
     "author": "Zarel AI",
@@ -48,10 +48,10 @@
         "test": "jest"
     },
     "dependencies": {
-        "@zarel-ai/channel-port": "^0.1.0",
-        "@zarel-ai/egress-http": "^0.1.0",
-        "@zarel-ai/sdk": "^0.8.0",
-        "nodemailer": "10.1.7"
+        "@zarel-ai/channel-port": "^0.2.0",
+        "@zarel-ai/egress-http": "^0.1.1",
+        "@zarel-ai/sdk": "^0.9.0",
+        "nodemailer": "10.6.7"
     },
     "devDependencies": {
         "@jest/globals": "^30.2.0",
