@@ -158,6 +158,19 @@ export const TransportDescriptorSchema = z
         egress_mode: EgressModeSchema,
         default_audience: AudienceSchema,
         carries: z.array(CarriesSchema).min(1),
+        /**
+         * The structured actions a message on the transport can carry for a person to press, and how many bytes of opaque
+         * data each carries back: an approver's notice offers its request's two decisions as such actions. Present
+         * exactly when a message can carry them; absent, no approver's notice is sent on the transport, because nobody could
+         * decide there. The adapter renders and parses them; the runtime names no vendor's form of them.
+         */
+        actions: z.object({ kind: z.literal('buttons'), max_data_bytes: z.number().int().min(1) }).strict().optional(),
+        /**
+         * The longest text one message on the transport carries, in UTF-16 code units (how Telegram and WhatsApp count a
+         * message's characters): a provider refuses a longer one whole. Declared by every transport that carries actions,
+         * since an approver's notice, and the edit a press makes of it, are cut to fit it ({@link fitText}).
+         */
+        max_text_length: z.number().int().min(1).optional(),
         /** The recovery method kind it delivers — present exactly when it carries deliveries. */
         delivery_kind: DeliveryKindSchema.optional(),
         /** What a tenant connects its provider account with: present exactly when the transport carries conversations or notifications through one. */
@@ -193,5 +206,38 @@ export const TransportDescriptorSchema = z
         message: 'a credential field is declared twice',
         path: ['credential'],
     })
-    .refine((d) => new Set(d.carries).size === d.carries.length, { message: 'a carriage is listed twice', path: ['carries'] });
+    .refine((d) => new Set(d.carries).size === d.carries.length, { message: 'a carriage is listed twice', path: ['carries'] })
+    .refine((d) => d.actions === undefined || d.max_text_length !== undefined, {
+        message: 'a transport that carries actions declares the longest text a message carries, which a notice is cut to fit',
+        path: ['max_text_length'],
+    })
+    .refine((d) => d.actions === undefined || d.carries.includes('conversation'), {
+        message: 'only a transport that carries conversations carries actions: a press comes back from the party it was sent to',
+        path: ['actions'],
+    });
 export type TransportDescriptor = z.infer<typeof TransportDescriptorSchema>;
+
+/** The mark a text cut to fit a message ends its cut part with. */
+const CUT_MARK = '…';
+
+/**
+ * `head` then `tail`, in at most `max` UTF-16 code units (a transport's `max_text_length`): when both do not fit, the
+ * head is cut, never inside a character a surrogate pair spells, and ends in `…`, and the tail is kept whole — an
+ * approver's notice keeps its link, a pressed message the answer to the press. A tail longer than `max` is the caller's
+ * to avoid; it is returned whole, and the provider refuses it.
+ */
+export function fitText(head: string, tail: string, max: number): string {
+    if (head.length + tail.length <= max) return head + tail;
+    const room = max - tail.length - CUT_MARK.length;
+    if (room < 0) return tail;
+    let end = room;
+    // A high surrogate at the cut would leave half a character.
+    const last = head.charCodeAt(end - 1);
+    if (end > 0 && last >= 0xd800 && last <= 0xdbff) end -= 1;
+    return `${head.slice(0, end)}${CUT_MARK}${tail}`;
+}
+
+/** Whether a message on the transport can carry the actions a person presses: where an approver can decide. */
+export function carriesActions(descriptor: Pick<TransportDescriptor, 'actions'>): boolean {
+    return descriptor.actions !== undefined;
+}

@@ -40,6 +40,8 @@ export {
     AttestedBySchema,
     AudienceSchema,
     CarriesSchema,
+    carriesActions,
+    fitText,
     CredentialFieldRoleSchema,
     credentialRoleIsSecret,
     CredentialFieldSchema,
@@ -65,8 +67,10 @@ export type {
     CredentialFieldRole,
 } from './descriptor.js';
 
-export { ChannelEgressAuditSchema, ChannelNameSchema, ChannelIngressAuditSchema, ContentRefSchema, DeliveryModeSchema, DirectiveCorrelationSchema, DirectiveSchema, DirectiveTemplateRefSchema, LocaleHintQuerySchema, MintRequestSchema, NonAddressStringSchema, ProviderStatusSchema, SendingRequestSchema, SendReportSchema, SendResultSchema, SendResultStatusSchema, TemplateApprovalReportSchema, TemplateApprovalSchema } from './wire.js';
+export { ApprovalNoticePhaseSchema, ChannelActionAuditSchema, ChannelEgressAuditSchema, ChannelNameSchema, ChannelIngressAuditSchema, ContentRefSchema, DeliveryModeSchema, DirectiveApprovalNoticeSchema, DirectiveCorrelationSchema, DirectiveSchema, DirectiveTemplateRefSchema, LocaleHintQuerySchema, LocaleHintValueSchema, MintRequestSchema, NonAddressStringSchema, ProviderStatusSchema, SendingRequestSchema, SendReportSchema, SendResultSchema, SendResultStatusSchema, TemplateApprovalReportSchema, TemplateApprovalSchema } from './wire.js';
 export type {
+    ApprovalNoticePhase,
+    ChannelActionAudit,
     ChannelEgressAudit,
     Directive,
     SendResult,
@@ -76,6 +80,11 @@ export type {
 
 export type { ChannelAdapter, InboundMessage, WindowState } from './adapter.js';
 
+export { APPROVAL_ACTION_TOKEN_BYTES, ApprovalActionTokenSchema, ApprovalNoticeActionSchema, ApprovalVerdictSchema } from './approval-action.js';
+export type { ApprovalNoticeAction, ApprovalVerdict } from './approval-action.js';
+export { CHAINED_PRESS_REFUSALS, CHANNEL_ACTION_REFUSALS, isChannelActionRefusal } from './party-action.js';
+export type { ChainedPressRefusal, ChannelActionRefusal } from './party-action.js';
+
 export {
     CHANNEL_BINDING_ENTITY,
     CHANNEL_BINDING_KEY_FIELD,
@@ -84,8 +93,19 @@ export {
     CHANNEL_BINDING_METHOD_FIELD,
     CHANNEL_BINDING_UNVERIFIED,
     CHANNEL_BINDING_VERIFIED,
+    CHANNEL_BINDING_CHANNEL_FIELD,
+    CHANNEL_BINDING_PARTY_FIELD,
+    CHANNEL_BINDING_USER_FIELD,
+    CHANNEL_LINK_ROLE,
+    CHANNEL_VERIFICATION_ROLE,
+    CHANNEL_BINDING_LINK_METHOD,
+    parseChannelLinkCode,
+    ChannelLinkCodeSchema,
+    isLinkableTransport,
+    CHANNEL_BINDING_KEY_INDEX,
     channelBindingKey,
     CHANNEL_BINDING_VOCABULARY,
+    CHANNEL_LINK_VOCABULARY,
 } from './binding.js';
 
 export {
@@ -100,6 +120,12 @@ export {
     DESK_CHANNEL,
     canonicalizeBrowserSession,
 } from './browser-session.js';
+
+export {
+    SOURCE_ADDRESS_NAMESPACE,
+    canonicalizeSourceAddress,
+    deriveSourceRef,
+} from './source-address.js';
 
 export {
     PRINCIPAL_DIRECT_TRANSPORT,

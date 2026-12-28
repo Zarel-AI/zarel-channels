@@ -4,7 +4,7 @@
  * The `telegram-user-id` address namespace (`docs/policies/channels.md` §4) — identity math, immutable: a change of
  * the canonical form is a new namespace, never an update of this one.
  *
- * Its address is the numeric user id Telegram sends on every update (`from.id`): a positive integer of at most 52 bits
+ * Its address is the numeric user id Telegram sends on every update from a person (`from.id`): a positive integer of at most 52 bits
  * (Telegram documents ids up to 2^52; the namespace admits any positive safe integer, so an id above that is not refused), spelled in decimal. Only a private conversation is a party, and there the id of
  * the conversation equals the user's, so the one number is also where a reply goes. The canonical form is the number as
  * sent, trimmed, with no sign, no leading zero and no separator: Telegram refuses an id with a digit changed.

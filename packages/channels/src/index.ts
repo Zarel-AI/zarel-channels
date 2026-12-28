@@ -14,6 +14,8 @@ export type {
     PartyTurnClient,
     DirectiveSender,
     PartyLocaleHint,
+    PartyAction,
+    PartyActionAnswer,
     Subscription,
 } from './duplex-client.js';
 
@@ -46,4 +48,4 @@ export { INSTALLED_TRANSPORTS } from './installed-transports.js';
 export { TelegramAdapter, TELEGRAM_SECRET_HEADER, TELEGRAM_SECRET_TOKEN_SHAPE } from './infrastructure/telegram/telegram-adapter.js';
 export type { TelegramAdapterConfig, TelegramPartyStore, TelegramWebhookAnswer } from './infrastructure/telegram/telegram-adapter.js';
 export { createTelegramBotClient } from './infrastructure/telegram/telegram-bot-client.js';
-export type { TelegramBotClient, TelegramBotClientOptions, TelegramBotIdentity, TelegramCallResult, TelegramSendResult } from './infrastructure/telegram/telegram-bot-client.js';
+export type { TelegramBotClient, TelegramBotClientOptions, TelegramButton, TelegramBotIdentity, TelegramCallResult, TelegramSendResult } from './infrastructure/telegram/telegram-bot-client.js';

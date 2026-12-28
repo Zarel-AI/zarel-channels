@@ -2,7 +2,8 @@
 // Copyright 2026 Nicolas Moreno
 /**
  * Wire DTOs of the channel operations (mint / subscribe / fetch / sending / report /
- * provider-status) and the two metadata-only audit event shapes (ADR-0133 §B.4/§B.7).
+ * provider-status) and the metadata-only audit event shapes (ADR-0133 §B.4/§B.7): a crossing in, a crossing out, and a
+ * party's structured action that decided nothing.
  *
  * QI-001: every party-facing field embeds `PartyRefSchema` (64-hex), which
  * structurally refuses address-shaped values; free-string provider fields
@@ -13,6 +14,8 @@
 import { z } from 'zod';
 import { AttestedBySchema, LocaleHintKindSchema, UndeliveredReasonSchema } from './descriptor.js';
 import { PartyRefSchema } from './party-ref.js';
+import { ApprovalVerdictSchema } from './approval-action.js';
+import { CHAINED_PRESS_REFUSALS } from './party-action.js';
 
 export const ChannelNameSchema = z
     .string()
@@ -34,11 +37,16 @@ export const NonAddressStringSchema = z
 
 /**
  * Mint request — `.strict()` IS the QI-003 claim rejection: any role/privilege
- * key alongside party_ref fails validation before reaching the mint.
+ * key beside these two fails validation before reaching the mint.
+ *
+ * `source_ref` says where the visitor came from (`deriveSourceRef`). An edge whose parties are renewed
+ * at will — a browser session — states it, because the anonymous write limit is counted by it; one
+ * whose provider names the party (a phone number) leaves it out, and the party is its own source.
  */
 export const MintRequestSchema = z
     .object({
         party_ref: PartyRefSchema,
+        source_ref: PartyRefSchema.optional(),
     })
     .strict();
 
@@ -48,12 +56,21 @@ export const DeliveryModeSchema = z.enum(['freeform', 'template', 'deferred']);
 export const DirectiveOriginSchema = z.object({ entity: z.string().min(1), record_id: z.string().min(1), rule: z.string().min(1) }).strict();
 
 /**
- * What a directive answers for: the turn of a session (a reply), or the record that a reaction's message was sent
- * because of. Never an address.
+ * What an approver's notice is about: the approval request, and which of its notices this is — the request
+ * `raised`, a `reminder` of it, or its close (`closed`), which speaks to a notice sent before. Ids, never an address.
+ */
+export const ApprovalNoticePhaseSchema = z.enum(['raised', 'reminder', 'closed']);
+export type ApprovalNoticePhase = z.infer<typeof ApprovalNoticePhaseSchema>;
+export const DirectiveApprovalNoticeSchema = z.object({ approval_request_id: z.uuid(), phase: ApprovalNoticePhaseSchema }).strict();
+
+/**
+ * What a directive answers for: the turn of a session (a reply), the record that a reaction's message was sent
+ * because of, or the approval request an approver's notice is about. Never an address.
  */
 export const DirectiveCorrelationSchema = z.union([
     z.object({ session_key: z.string().min(1), turn_seq: z.number().int().min(0) }).strict(),
     z.object({ origin: DirectiveOriginSchema }).strict(),
+    z.object({ approval_notice: DirectiveApprovalNoticeSchema }).strict(),
 ]);
 
 export const DirectiveTemplateRefSchema = z
@@ -85,10 +102,13 @@ export const TemplateApprovalReportSchema = z
         provider_template_id: NonAddressStringSchema.optional(),
     })
     .strict();
+/** What a transport says of a person's language: a BCP-47 tag, never an address. */
+export const LocaleHintValueSchema = z.string().regex(/^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/).max(16);
+
 export const LocaleHintQuerySchema = z
     .object({
         locale_hint_kind: LocaleHintKindSchema.optional(),
-        locale_hint: z.string().regex(/^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/).max(16).optional(),
+        locale_hint: LocaleHintValueSchema.optional(),
     })
     .refine((q) => (q.locale_hint_kind === undefined) === (q.locale_hint === undefined), { message: 'a locale hint names its kind and its value together' });
 
@@ -183,6 +203,8 @@ export const ChannelEgressAuditSchema = z
         /** A reply's session; absent on a reaction's message, which names the record that caused it as `origin`. */
         session_key: z.string().min(1).optional(),
         origin: DirectiveOriginSchema.optional(),
+        /** An approver's notice: the request it is about and which notice of it. */
+        approval_notice: DirectiveApprovalNoticeSchema.optional(),
         /** Why nothing left, from the closed outcome vocabulary. */
         undelivered_reason: UndeliveredReasonSchema.optional(),
         correlation_id: z.string().min(1).optional(),
@@ -205,10 +227,31 @@ export const ChannelEgressAuditSchema = z
         resolves: z.enum(['sending', 'unknown']).optional(),
     })
     .strict()
-    // A send has ONE cause: the turn of a session, or the record a reaction names.
-    .refine((r) => (r.session_key !== undefined && r.conversation_turn_seq !== undefined && r.origin === undefined)
-        || (r.session_key === undefined && r.conversation_turn_seq === undefined && r.origin !== undefined), {
-        message: 'an egress names either the session and turn that caused it, or the record, and never both or neither',
+    // A send has ONE cause: the turn of a session, the record a reaction names, or the approval request a notice is about.
+    .refine((r) => [r.session_key !== undefined && r.conversation_turn_seq !== undefined, r.origin !== undefined, r.approval_notice !== undefined]
+        .filter(Boolean).length === 1 && (r.session_key === undefined) === (r.conversation_turn_seq === undefined), {
+        message: 'an egress names exactly one cause: the session and turn that caused it, the record, or the approval request',
         path: ['origin'],
     });
 export type ChannelEgressAudit = z.infer<typeof ChannelEgressAuditSchema>;
+
+/**
+ * A press of an approver's notice that decided nothing, though its token matched a live notice sent to the party that
+ * pressed (channels §6): the channel, the party, the request, what was pressed and why it did not count. Recorded by the
+ * runtime in the press's own transaction. A token that matched no live notice names no one and is never recorded.
+ */
+export const ChannelActionAuditSchema = z
+    .object({
+        event_type: z.literal('channel.action'),
+        channel_name: ChannelNameSchema,
+        party_ref: PartyRefSchema,
+        approval_request_id: z.uuid(),
+        /** The directive that carried the notice pressed, which its `channel.egress` records name as `correlation_id`. */
+        correlation_id: z.uuid(),
+        verdict: ApprovalVerdictSchema,
+        refusal: z.enum(CHAINED_PRESS_REFUSALS),
+        runtime_timestamp: z.string().min(1),
+        attested_by: z.literal('runtime'),
+    })
+    .strict();
+export type ChannelActionAudit = z.infer<typeof ChannelActionAuditSchema>;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Nicolas Moreno
 import { describe, it, expect, jest } from '@jest/globals';
+import { ZarelAPIError } from '@zarel-ai/sdk';
 import { ChannelDuplexClient, type ChannelOpsClient, type DirectiveSender, type PartyTurnClient } from '../src/duplex-client';
 
 type Channels = ChannelOpsClient['runtime']['channels'];
@@ -221,5 +222,52 @@ describe('ChannelDuplexClient', () => {
             await client.reportProviderStatus('d1', { status: 'delivered', provider_message_id: 'wamid.9' });
             expect(providerStatus).toHaveBeenCalledWith('d1', { status: 'delivered', provider_message_id: 'wamid.9' });
         });
+    });
+});
+
+describe('a party\'s structured actions', () => {
+    const KEY = 'k'.repeat(64);
+    function party(act: jest.Mock): { client: ChannelDuplexClient; mint: jest.Mock<Channels['mint']>; partyClientFor: jest.Mock<(t: string) => PartyTurnClient>; send: jest.Mock } {
+        const mint = jest.fn<Channels['mint']>(async () => ({ token: 'party-tok', expires_at: '2026-12-18T00:05:00Z' }));
+        const send = jest.fn();
+        const partyClientFor = jest.fn((_t: string): PartyTurnClient => ({ runtime: { channels: { act }, conversation: { send } } } as unknown as PartyTurnClient));
+        return { client: new ChannelDuplexClient({ channelClient: channelOps({ mint }), partyClientFor }), mint, partyClientFor, send };
+    }
+
+    it('a link mints the party\'s token and posts the code as its action under the adapter\'s key, never as a turn, and answers what to say back', async () => {
+        const act = jest.fn(async (_action: unknown, _options: unknown) => ({ kind: 'link', outcome: 'linked', channel: 'tg', text: 'Linked.' }));
+        const { client, mint, partyClientFor, send } = party(act);
+        expect(await client.link({ partyRef: 'p'.repeat(64), code: 'C'.repeat(43), idempotencyKey: KEY, localeHint: { kind: 'language', value: 'es' } }))
+            .toEqual({ outcome: 'taken', text: 'Linked.' });
+        expect(mint).toHaveBeenCalledWith({ party_ref: 'p'.repeat(64) });
+        expect(partyClientFor).toHaveBeenCalledWith('party-tok');
+        expect(act).toHaveBeenCalledWith({ kind: 'link', code: 'C'.repeat(43), locale_hint_kind: 'language', locale_hint: 'es' }, { idempotencyKey: KEY });
+        expect(send).not.toHaveBeenCalled();
+    });
+
+    it('a press posts the token its button carried as the party\'s decision, with no locale hint when the transport said none', async () => {
+        const act = jest.fn(async (_action: unknown, _options: unknown) => ({ kind: 'approval_decision', outcome: 'approved', text: 'You approved it.' }));
+        const { client } = party(act);
+        expect(await client.decide({ partyRef: 'p'.repeat(64), action: 'A'.repeat(22), idempotencyKey: KEY })).toEqual({ outcome: 'taken', text: 'You approved it.' });
+        expect(act).toHaveBeenCalledWith({ kind: 'approval_decision', action: 'A'.repeat(22) }, { idempotencyKey: KEY });
+    });
+
+    it.each(['link_code_invalid', 'party_already_linked', 'action_invalid', 'already_approved', 'expired', 'refused_by_check', 'record_gone', 'world_changed'])(
+        'a refusal `%s` is the runtime\'s answer: its sentence is what to say back',
+        async (code) => {
+            const act = jest.fn(async () => { throw new ZarelAPIError(409, 'conflict', code, 'Dicho de vuelta.'); });
+            const { client } = party(act);
+            expect(await client.decide({ partyRef: 'p'.repeat(64), action: 'A'.repeat(22), idempotencyKey: KEY })).toEqual({ outcome: 'refused', text: 'Dicho de vuelta.' });
+        },
+    );
+
+    it.each([
+        ['a key whose write is still running', new ZarelAPIError(409, 'conflict', 'idempotent_write_in_progress', 'in progress')],
+        ['a runtime that is down', new ZarelAPIError(503, 'unavailable', 'unavailable', 'down')],
+        ['no answer', new Error('reset')],
+    ])('%s is no answer: it fails, so the provider delivers the action again', async (_case, error) => {
+        const act = jest.fn(async () => { throw error; });
+        const { client } = party(act);
+        await expect(client.link({ partyRef: 'p'.repeat(64), code: 'C'.repeat(43), idempotencyKey: KEY })).rejects.toBe(error);
     });
 });
