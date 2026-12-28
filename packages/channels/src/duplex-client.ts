@@ -15,8 +15,8 @@
  * without instantiating a real client; the concrete `Zarel` client satisfies them. Only
  * @zarel-ai/sdk types cross the boundary (the closed duplex surface).
  */
-import type { UndeliveredReason } from '@zarel-ai/channel-port';
-import type { ChannelDirectiveContent, ChannelProviderStatus, ChannelSendResult, ChannelTemplateApproval, ChannelTemplateState } from '@zarel-ai/sdk';
+import { isChannelActionRefusal, type UndeliveredReason } from '@zarel-ai/channel-port';
+import { ZarelAPIError, type ChannelDirectiveContent, type ChannelProviderStatus, type ChannelSendResult, type ChannelTemplateApproval, type ChannelTemplateState } from '@zarel-ai/sdk';
 
 /** What a transport can say of a person's language: the kind its descriptor declares (`locale_hint`) and the value. Never an address. */
 export interface PartyLocaleHint {
@@ -54,9 +54,34 @@ export interface ChannelAttestation {
     readonly channel_message_id?: string;
 }
 
-/** The party-token SDK surface (a governed turn as the anonymous party). */
+/** What the transport says of the person's language, as an action carries it to the runtime: both or neither. */
+type ActionLocaleHint = { readonly locale_hint_kind?: PartyLocaleHint['kind']; readonly locale_hint?: string };
+
+/**
+ * A structured action of a party's (`POST /runtime/channels/actions`): `link` spends a link code, `approval_decision`
+ * presses one of an approver's notice's actions by the token its button carried.
+ */
+export type PartyAction =
+    | ({ readonly kind: 'link'; readonly code: string } & ActionLocaleHint)
+    | ({ readonly kind: 'approval_decision'; readonly action: string } & ActionLocaleHint);
+
+/**
+ * What the runtime answered a party's action with: `taken` (linked, decided, or an approval counted) or `refused` with
+ * its final answer, and in either case the sentence the adapter says back to the person, in their language. The adapter
+ * authors none of it.
+ */
+export interface PartyActionAnswer {
+    readonly outcome: 'taken' | 'refused';
+    readonly text: string;
+}
+
+/** The party-token SDK surface (a governed turn as the anonymous party, and its structured actions). */
 export interface PartyTurnClient {
     runtime: {
+        channels: {
+            /** A structured action of the party's, answered with the sentence to say back. */
+            act(action: PartyAction, options: { idempotencyKey: string }): Promise<{ readonly text: string }>;
+        };
         conversation: {
             /** The party's own sessions (the runtime scopes the list to its owner) and the opening of one: the runtime mints the key. */
             sessions: {
@@ -159,6 +184,40 @@ export class ChannelDuplexClient {
     }
 
     /**
+     * Leg 1, a structured action (channels §7): the party sent a link code, which its adapter found where its provider
+     * puts one. Posted under the key the adapter derived from the provider's message id, so a redelivered message links
+     * once. The code never becomes a turn: no model reads it, and it is kept nowhere.
+     */
+    async link(input: { partyRef: string; code: string; idempotencyKey: string; localeHint?: PartyLocaleHint }): Promise<PartyActionAnswer> {
+        return await this.act(input.partyRef, { kind: 'link', code: input.code, ...hintOf(input.localeHint) }, input.idempotencyKey);
+    }
+
+    /**
+     * Leg 1, a press (channels §6): the party pressed one of an approver's notice's actions, whose button carried
+     * `action`, the token the notice's fetch answered. Posted under the key the adapter derived from the provider's id
+     * of the press, so a press delivered again decides once.
+     */
+    async decide(input: { partyRef: string; action: string; idempotencyKey: string; localeHint?: PartyLocaleHint }): Promise<PartyActionAnswer> {
+        return await this.act(input.partyRef, { kind: 'approval_decision', action: input.action, ...hintOf(input.localeHint) }, input.idempotencyKey);
+    }
+
+    /**
+     * Mint the party's token and post its action. A refusal whose code is the runtime's final answer to an action
+     * (`CHANNEL_ACTION_REFUSALS`) is answered with its sentence; anything else (a key whose write is still running, a
+     * runtime that is down, no answer) is thrown, so the provider delivers the action again.
+     */
+    private async act(partyRef: string, action: PartyAction, idempotencyKey: string): Promise<PartyActionAnswer> {
+        const { token } = await this.deps.channelClient.runtime.channels.mint({ party_ref: partyRef });
+        try {
+            const answered = await this.deps.partyClientFor(token).runtime.channels.act(action, { idempotencyKey });
+            return { outcome: 'taken', text: answered.text };
+        } catch (err) {
+            if (err instanceof ZarelAPIError && err.status < 500 && isChannelActionRefusal(err.code)) return { outcome: 'refused', text: err.reason };
+            throw err;
+        }
+    }
+
+    /**
      * Leg 2 — start egress: subscribe to this channel's directives (server-side filtered),
      * and for each, fetch=claim the body, mark it `sending`, hand it to `sender`, and report
      * what the send established: `accepted`, `failed` (the provider refused it — terminal, never
@@ -227,6 +286,11 @@ export class ChannelDuplexClient {
     async reportTemplateApproval(templateId: string, version: number, report: { readonly locale: string; readonly status: ChannelTemplateApproval; readonly provider_template_id?: string }): Promise<void> {
         await this.deps.channelClient.runtime.channels.templateApproval(templateId, version, report);
     }
+}
+
+/** A locale hint as an action carries it, or nothing. */
+function hintOf(hint: PartyLocaleHint | undefined): ActionLocaleHint {
+    return hint === undefined ? {} : { locale_hint_kind: hint.kind, locale_hint: hint.value };
 }
 
 /** The report a send outcome makes. */

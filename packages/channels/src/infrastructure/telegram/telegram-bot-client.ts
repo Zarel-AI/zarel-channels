@@ -9,7 +9,7 @@
  * it is checked against the Bot API's own shape before it is put in a URL, and no value this module returns or throws
  * holds it (a transport error's text may name the URL, so an error is never read, only classified).
  *
- * THE OUTCOMES (`DirectiveSendOutcome`'s rule): `accepted` with Telegram's message id; `refused` when Telegram answered
+ * THE OUTCOMES (`DirectiveSendOutcome`'s rule), for a message sent or edited: `accepted` with Telegram's message id; `refused` when Telegram answered
  * a 4xx — it will not deliver this (the bot was blocked, the conversation is gone, the token is revoked); `unknown`
  * for everything that does not say so — a timeout, a reset, a 429, a 5xx, an answer it cannot read. `sendMessage` takes
  * no idempotency key, so an `unknown` send is never sent again.
@@ -36,9 +36,22 @@ export interface TelegramBotIdentity {
     readonly username: string;
 }
 
+/** A button of an inline keyboard: its words, and the opaque data Telegram carries back in the `callback_query` its press makes. */
+export interface TelegramButton {
+    readonly text: string;
+    readonly data: string;
+}
+
 export interface TelegramBotClient {
-    /** Send `text` to the private conversation of the user `userId` (there the conversation's id is the user's). */
-    sendText(userId: string, text: string): Promise<TelegramSendResult>;
+    /**
+     * Send `text` to the private conversation of the user `userId` (there the conversation's id is the user's), with
+     * `buttons` laid out as one row of an inline keyboard when there are any.
+     */
+    sendText(userId: string, text: string, buttons?: readonly TelegramButton[]): Promise<TelegramSendResult>;
+    /** Replace the text of message `messageId` the bot sent to `userId`'s conversation, and take its buttons away. */
+    editText(userId: string, messageId: string, text: string): Promise<TelegramSendResult>;
+    /** Answer the press `callbackQueryId`: Telegram shows `text` to the person who pressed, and the button stops waiting. */
+    answerCallbackQuery(callbackQueryId: string, text?: string): Promise<TelegramCallResult<undefined>>;
     /** Who the token is: refused when Telegram does not know it. */
     getMe(): Promise<TelegramCallResult<TelegramBotIdentity>>;
     /** Point the bot's updates at `url`, each carrying `secretToken` in `X-Telegram-Bot-Api-Secret-Token`. */
@@ -100,17 +113,30 @@ export function createTelegramBotClient(options: TelegramBotClientOptions): Tele
         return refusedBy(answer) ? { outcome: 'refused' } : { outcome: 'unknown' };
     }
 
+    /** A call that answers the message it sent or edited: `accepted` with its id, or what Telegram's answer says. */
+    async function messageCall(name: 'sendMessage' | 'editMessageText', payload: Record<string, unknown>): Promise<TelegramSendResult> {
+        const answer = await call('POST', name, payload);
+        if (answer === null) return { outcome: 'unknown' };
+        const result = resultOf(answer);
+        if (result !== undefined) {
+            const id = typeof result === 'object' && result !== null ? (result as Record<string, unknown>)['message_id'] : undefined;
+            return typeof id === 'number' && Number.isSafeInteger(id) ? { outcome: 'accepted', messageId: String(id) } : { outcome: 'unknown' };
+        }
+        return refusedBy(answer) ? { outcome: 'refused' } : { outcome: 'unknown' };
+    }
+
     return {
-        async sendText(userId: string, text: string): Promise<TelegramSendResult> {
-            const answer = await call('POST', 'sendMessage', { chat_id: userId, text });
-            if (answer === null) return { outcome: 'unknown' };
-            const result = resultOf(answer);
-            if (result !== undefined) {
-                const id = typeof result === 'object' && result !== null ? (result as Record<string, unknown>)['message_id'] : undefined;
-                return typeof id === 'number' && Number.isSafeInteger(id) ? { outcome: 'accepted', messageId: String(id) } : { outcome: 'unknown' };
-            }
-            return refusedBy(answer) ? { outcome: 'refused' } : { outcome: 'unknown' };
-        },
+        sendText: async (userId: string, text: string, buttons: readonly TelegramButton[] = []): Promise<TelegramSendResult> => await messageCall('sendMessage', {
+            chat_id: userId, text,
+            ...(buttons.length === 0 ? {} : { reply_markup: { inline_keyboard: [buttons.map((b) => ({ text: b.text, callback_data: b.data }))] } }),
+        }),
+
+        // An empty keyboard takes the buttons away: a message edited to say how it ended offers nothing to press.
+        editText: async (userId: string, messageId: string, text: string): Promise<TelegramSendResult> =>
+            await messageCall('editMessageText', { chat_id: userId, message_id: Number(messageId), text, reply_markup: { inline_keyboard: [] } }),
+
+        answerCallbackQuery: (callbackQueryId: string, text?: string): Promise<TelegramCallResult<undefined>> =>
+            management('POST', 'answerCallbackQuery', { callback_query_id: callbackQueryId, ...(text === undefined ? {} : { text }) }, acknowledged),
 
         getMe: (): Promise<TelegramCallResult<TelegramBotIdentity>> => management('GET', 'getMe', undefined, (result) => {
             if (typeof result !== 'object' || result === null) return undefined;
@@ -118,8 +144,9 @@ export function createTelegramBotClient(options: TelegramBotClientOptions): Tele
             return typeof id === 'number' && Number.isSafeInteger(id) && typeof username === 'string' ? [{ id: String(id), username }] : undefined;
         }),
 
-        // Only a private message is a turn (the adapter ignores the rest), so only `message` updates are asked for.
-        setWebhook: (url: string, secretToken: string): Promise<TelegramCallResult<undefined>> => management('POST', 'setWebhook', { url, secret_token: secretToken, allowed_updates: ['message'], drop_pending_updates: false }, acknowledged),
+        // Only a private message (a turn, or a link code) and a press of a notice's button are read (the adapter ignores the
+        // rest), so only `message` and `callback_query` updates are asked for.
+        setWebhook: (url: string, secretToken: string): Promise<TelegramCallResult<undefined>> => management('POST', 'setWebhook', { url, secret_token: secretToken, allowed_updates: ['message', 'callback_query'], drop_pending_updates: false }, acknowledged),
 
         deleteWebhook: (): Promise<TelegramCallResult<undefined>> => management('POST', 'deleteWebhook', { drop_pending_updates: false }, acknowledged),
     };

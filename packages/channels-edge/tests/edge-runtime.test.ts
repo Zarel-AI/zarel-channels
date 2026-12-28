@@ -42,7 +42,7 @@ function build(over: { scope?: EdgeScope; custody?: Partial<EdgeRuntimeOptions['
     const clients: ChannelClients = {
         channels: channels as never,
         ops: { runtime: { channels } } as never,
-        partyClientFor: (): ReturnType<ChannelClients['partyClientFor']> => ({ runtime: { conversation: { sessions: { list: async () => [{ session_key: 'open-1' }], create: async () => ({ session_key: 'fresh' }) }, send: async (): Promise<Record<string, never>> => { calls.push('turn'); return {}; } } } }),
+        partyClientFor: (): ReturnType<ChannelClients['partyClientFor']> => ({ runtime: { channels: { act: async (action: { kind: string }): Promise<{ text: string }> => { calls.push(`act ${action.kind}`); return { text: action.kind === 'link' ? 'Linked.' : 'You approved it.' }; } }, conversation: { sessions: { list: async () => [{ session_key: 'open-1' }], create: async () => ({ session_key: 'fresh' }) }, send: async (): Promise<Record<string, never>> => { calls.push('turn'); return {}; } } } }),
     };
     const edge = composeEdge({
         config: over.configEnv === undefined ? config : { ...config, ...over.configEnv },
@@ -93,6 +93,26 @@ describe('the channels edge', () => {
             expect(calls).toEqual(['mint', 'turn']);
             expect(introduced).toEqual(['7000000001']);
             expect(JSON.stringify(logs)).not.toMatch(/7000000001|muzzarella|ref-1|webhook-secret|AAHdq/);
+        } finally { stop(edge); }
+    });
+
+    it('takes a press of a notice\'s button as the party\'s decision, never a turn, and says the answer on the press and on the message', async () => {
+        const { edge, calls, sent } = build();
+        const base = await serve(edge);
+        try {
+            const press = JSON.stringify({
+                update_id: 900003,
+                callback_query: {
+                    id: 'cbq-1', data: 'A'.repeat(22), from: { id: 7000000001, is_bot: false, language_code: 'en' },
+                    message: { message_id: 31, date: 1700000000, text: 'Approval requested', chat: { id: 7000000001, type: 'private' } },
+                },
+            });
+            expect(await deliver(base, press, { 'x-telegram-bot-api-secret-token': SECRET })).toBe(200);
+            expect(calls).toEqual(['mint', 'act approval_decision']);
+            const answered = sent.find((r) => r.url.endsWith('/answerCallbackQuery'));
+            expect(JSON.parse(answered!.body!)).toEqual({ callback_query_id: 'cbq-1', text: 'You approved it.' });
+            const edited = sent.find((r) => r.url.endsWith('/editMessageText'));
+            expect(JSON.parse(edited!.body!)).toEqual({ chat_id: '7000000001', message_id: 31, text: 'Approval requested\n\nYou approved it.', reply_markup: { inline_keyboard: [] } });
         } finally { stop(edge); }
     });
 

@@ -1,6 +1,6 @@
 {
     "name": "@zarel-ai/channel-port",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "Duplex channel-adapter port for Zarel Channels: transport descriptors, address namespaces, the PartyRef pseudonymizer, and the wire DTOs a BYO gateway author implements against.",
     "license": "Apache-2.0",
     "author": "Zarel AI",

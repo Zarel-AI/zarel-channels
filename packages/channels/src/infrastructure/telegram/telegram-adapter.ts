@@ -17,12 +17,20 @@
  * Telegram retries an update until it is answered 2xx, so an update the adapter understands but does not act on (a
  * group, a photo, an edited message) is ACKNOWLEDGED — a retry would only repeat it — and a body it cannot read is
  * REFUSED, so a delivery that is not Telegram's is never taken for one.
+ *
+ * Two structured actions never become a turn (channels §6, §7): `/start <code>`, a link code, and a press of an
+ * approver's notice's button, a `callback_query` whose data is the action token the button carried. Each is posted as
+ * the party's action, and what the runtime answers — the sentence, in the person's language — is said back: a link's
+ * as a message, a press's on the press (`answerCallbackQuery`) and on the pressed message, whose buttons go away. A
+ * press the adapter will not post (in a group, of data that is no token) is still answered, so its button stops
+ * waiting, and decides nothing. The adapter authors none of what it says back.
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { canonicalizeTelegramUserId, deriveIdempotencyKey } from '@zarel-ai/channel-port';
+import { ApprovalActionTokenSchema, canonicalizeTelegramUserId, deriveIdempotencyKey, fitText, parseChannelLinkCode } from '@zarel-ai/channel-port';
 import type { ChannelDirectiveContent } from '@zarel-ai/sdk';
-import type { ChannelDuplexClient, DirectiveSender, DirectiveSendOutcome, PartyLocaleHint } from '../../duplex-client.js';
-import type { TelegramBotClient } from './telegram-bot-client.js';
+import type { ChannelDuplexClient, DirectiveSender, DirectiveSendOutcome, PartyActionAnswer, PartyLocaleHint } from '../../duplex-client.js';
+import type { TelegramBotClient, TelegramButton, TelegramSendResult } from './telegram-bot-client.js';
+import { TELEGRAM_BOT_DESCRIPTOR } from './telegram-descriptor.js';
 
 /** The header Telegram sends the secret token in (lower case: how an edge reads headers). */
 export const TELEGRAM_SECRET_HEADER = 'x-telegram-bot-api-secret-token';
@@ -90,11 +98,77 @@ const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
 /** A positive integer a JSON number carries exactly. */
 const isId = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 
+/** A press of a button of a message the bot sent to a person's private conversation. */
+interface TelegramPress {
+    /** Telegram's id of the press, which it is answered by: the idempotency key's source, never sent to the runtime. */
+    readonly callbackQueryId: string;
+    readonly userId: string;
+    /** The pressed message, in the person's conversation, and its text as Telegram sent it back. */
+    readonly messageId: string;
+    readonly messageText?: string;
+    /** The action token the button carried. */
+    readonly action: string;
+    readonly languageCode?: string;
+}
+
 /**
  * What an update is to the adapter: `unreadable` when it is not a Telegram update at all, `ignored` when it is one that
- * is not a private person's typed text, and `turn` otherwise.
+ * is neither a private person's typed text nor a press, `turn` for the text, `press` for a press of a notice's button,
+ * and `pressIgnored` for a press it answers and posts nothing of.
  */
-type Parsed = { readonly kind: 'unreadable' } | { readonly kind: 'ignored' } | { readonly kind: 'turn'; readonly turn: TelegramTurn };
+type Parsed =
+    | { readonly kind: 'unreadable' }
+    | { readonly kind: 'ignored' }
+    | { readonly kind: 'turn'; readonly turn: TelegramTurn }
+    | { readonly kind: 'press'; readonly press: TelegramPress }
+    | { readonly kind: 'pressIgnored'; readonly callbackQueryId: string };
+
+/** A person's `language_code` as Telegram sends it, when it is a language tag. */
+function languageOf(from: Readonly<Record<string, unknown>>): string | undefined {
+    const code = from['language_code'];
+    return typeof code === 'string' && LANGUAGE_TAG.test(code) && code.length <= 16 ? code : undefined;
+}
+
+/**
+ * A `callback_query`: a press, when it is a person's, in the private conversation the pressed message was sent to, and
+ * carries an action token; any other is answered and posts nothing. One with no id cannot even be answered.
+ */
+function parseCallback(query: Readonly<Record<string, unknown>>): Parsed {
+    const id = query['id'];
+    if (typeof id !== 'string' || id.length === 0) return { kind: 'ignored' };
+    const ignored: Parsed = { kind: 'pressIgnored', callbackQueryId: id };
+    const from = query['from'];
+    const message = query['message'];
+    if (!isObject(from) || from['is_bot'] === true || !isId(from['id']) || !isObject(message)) return ignored;
+    const conversation = message['chat'];
+    if (!isObject(conversation) || conversation['type'] !== 'private' || conversation['id'] !== from['id'] || !isId(message['message_id'])) return ignored;
+    const data = query['data'];
+    if (typeof data !== 'string' || !ApprovalActionTokenSchema.safeParse(data).success) return ignored;
+    const userId = canonicalizeTelegramUserId(String(from['id']));
+    if (userId === null) return ignored;
+    const text = message['text'];
+    const languageCode = languageOf(from);
+    return {
+        kind: 'press',
+        press: {
+            callbackQueryId: id, userId, messageId: String(message['message_id']), action: data,
+            ...(typeof text === 'string' && text.length > 0 ? { messageText: text } : {}),
+            ...(languageCode !== undefined ? { languageCode } : {}),
+        },
+    };
+}
+
+/**
+ * `/start <code>` — what Telegram sends when a person opens the bot's deep link (`t.me/<bot>?start=<code>`) or types the
+ * command: the payload is a link code (channels §7) when it has a link code's shape, and anything else is a turn.
+ */
+const START_COMMAND = /^\/start(?:@[A-Za-z0-9_]+)?\s+(\S+)\s*$/;
+
+/** The link code a private text carries as `/start <code>`, or null. */
+function linkCodeOf(text: string): string | null {
+    const payload = START_COMMAND.exec(text)?.[1];
+    return payload === undefined ? null : parseChannelLinkCode(payload);
+}
 
 function parseUpdate(rawBody: string): Parsed {
     let doc: unknown;
@@ -104,6 +178,8 @@ function parseUpdate(rawBody: string): Parsed {
         return { kind: 'unreadable' };
     }
     if (!isObject(doc) || !isId(doc['update_id'])) return { kind: 'unreadable' };
+    const query = doc['callback_query'];
+    if (isObject(query)) return parseCallback(query);
     const message = doc['message'];
     if (!isObject(message)) return { kind: 'ignored' };
     const conversation = message['chat'];
@@ -117,8 +193,7 @@ function parseUpdate(rawBody: string): Parsed {
     if (userId === null) return { kind: 'unreadable' };
     const date = message['date'];
     const providerTimestamp = isId(date) ? new Date(date * 1000).toISOString() : undefined;
-    const code = from['language_code'];
-    const languageCode = typeof code === 'string' && LANGUAGE_TAG.test(code) && code.length <= 16 ? code : undefined;
+    const languageCode = languageOf(from);
     return { kind: 'turn', turn: { updateId: String(doc['update_id']), userId, text, ...(providerTimestamp ? { providerTimestamp } : {}), ...(languageCode !== undefined ? { languageCode } : {}) } };
 }
 
@@ -128,6 +203,29 @@ function parseUpdate(rawBody: string): Parsed {
  */
 function providerId(kind: 'update' | 'message', id: string): string {
     return `telegram-${kind}-${id}`;
+}
+
+/** The Telegram message id inside a provider message id this adapter reported, or null when it is not one. */
+function messageIdOf(providerMessageId: string): string | null {
+    return /^telegram-message-([1-9][0-9]{0,15})$/.exec(providerMessageId)?.[1] ?? null;
+}
+
+/** The bytes Telegram carries back as a button's `callback_data`. */
+const MAX_BUTTON_DATA_BYTES = TELEGRAM_BOT_DESCRIPTOR.actions?.max_data_bytes ?? 0;
+
+/** The pressed message, said again with what the press came to: the notice's own text first, when Telegram sent it back. */
+/**
+ * The pressed message: the notice, a blank line and the press's answer, in what one message carries. The notice was
+ * rendered with room for any answer, so this cut is a backstop: it shortens the notice, never the answer, which is
+ * what the person is told happened.
+ */
+const pressedText = (press: TelegramPress, answer: string): string =>
+    (press.messageText === undefined ? answer : fitText(press.messageText, `\n\n${answer}`, TELEGRAM_TEXT_MAX));
+// The descriptor carries actions, so its schema holds it to declaring the length.
+const TELEGRAM_TEXT_MAX = textMaxOf(TELEGRAM_BOT_DESCRIPTOR.max_text_length);
+function textMaxOf(declared: number | undefined): number {
+    if (declared === undefined) throw new Error('the Telegram descriptor declares no max_text_length');
+    return declared;
 }
 
 export class TelegramAdapter implements DirectiveSender {
@@ -145,14 +243,24 @@ export class TelegramAdapter implements DirectiveSender {
         const parsed = parseUpdate(rawBody);
         if (parsed.kind === 'unreadable') return { accepted: false, refusal: 'unreadable' };
         if (parsed.kind === 'ignored') return { accepted: true, taken: false };
-        await this.ingest(parsed.turn);
+        if (parsed.kind === 'pressIgnored') {
+            // Answered with nothing to say, so the button stops waiting; nothing is posted.
+            await (await this.config.bot()).answerCallbackQuery(parsed.callbackQueryId);
+            return { accepted: true, taken: false };
+        }
+        if (parsed.kind === 'press') {
+            await this.press(parsed.press);
+            return { accepted: true, taken: true };
+        }
+        const code = linkCodeOf(parsed.turn.text);
+        if (code !== null) await this.link(parsed.turn, code);
+        else await this.ingest(parsed.turn);
         return { accepted: true, taken: true };
     }
 
     private async ingest(turn: TelegramTurn): Promise<void> {
         // The reply address is recorded BEFORE the turn: a turn the runtime accepts can always be answered.
-        const partyRef = await this.config.parties.remember(turn.userId);
-        if (turn.languageCode !== undefined) await this.config.parties.recordLocaleHint(partyRef, { kind: 'language', value: turn.languageCode });
+        const { partyRef } = await this.partyOf(turn.userId, turn.languageCode);
         await this.duplex.ingest({
             partyRef,
             channelName: this.config.channel_name,
@@ -168,6 +276,52 @@ export class TelegramAdapter implements DirectiveSender {
         });
     }
 
+    /** Where the party is reached, recorded with what Telegram says of its language: the ref the runtime knows it by. */
+    private async partyOf(userId: string, languageCode: string | undefined): Promise<{ readonly partyRef: string; readonly localeHint?: PartyLocaleHint }> {
+        const partyRef = await this.config.parties.remember(userId);
+        if (languageCode === undefined) return { partyRef };
+        const localeHint: PartyLocaleHint = { kind: 'language', value: languageCode };
+        await this.config.parties.recordLocaleHint(partyRef, localeHint);
+        return { partyRef, localeHint };
+    }
+
+    /**
+     * A link code the party sent: its address is recorded as a turn's is, and the code is posted as the party's action,
+     * never as a turn. What the runtime answered — linked, or its final refusal (a code that links nothing, a party linked
+     * already) — is said back as a message, and the update is taken. What the send of that message came to changes
+     * nothing: the link stands either way.
+     */
+    private async link(turn: TelegramTurn, code: string): Promise<void> {
+        const party = await this.partyOf(turn.userId, turn.languageCode);
+        const answer = await this.duplex.link({ ...party, code, idempotencyKey: deriveIdempotencyKey(this.config.channel_name, turn.updateId) });
+        await (await this.config.bot()).sendText(turn.userId, answer.text);
+    }
+
+    /**
+     * A press of a notice's button: the token it carried is posted as the party's decision, under a key of Telegram's id
+     * of the press, so a press delivered again decides once. What the runtime answered (a decision, or its final refusal)
+     * is said on the press and on the pressed message, whose buttons go away.
+     *
+     * A failure that is no answer (a key whose write is still running, a runtime that is down or faulted, no answer at
+     * all) is one a retry can help: the press is still answered, with nothing to say, so the button stops waiting, and the
+     * failure is thrown, so Telegram delivers the press again; its retry, under the same key, is answered with what the
+     * first came to, or decides once the runtime answers. Every refusal the decision can come to is a final answer, so
+     * nothing a retry cannot change is delivered again.
+     */
+    private async press(press: TelegramPress): Promise<void> {
+        let answer: PartyActionAnswer;
+        try {
+            const party = await this.partyOf(press.userId, press.languageCode);
+            answer = await this.duplex.decide({ ...party, action: press.action, idempotencyKey: deriveIdempotencyKey(this.config.channel_name, `callback-${press.callbackQueryId}`) });
+        } catch (err) {
+            await (await this.config.bot()).answerCallbackQuery(press.callbackQueryId);
+            throw err;
+        }
+        const bot = await this.config.bot();
+        await bot.answerCallbackQuery(press.callbackQueryId, answer.text);
+        await bot.editText(press.userId, press.messageId, pressedText(press, answer.text));
+    }
+
     async localeHintOf(recipientRef: string): Promise<PartyLocaleHint | null> {
         return await this.config.parties.localeHintOf(recipientRef);
     }
@@ -177,11 +331,26 @@ export class TelegramAdapter implements DirectiveSender {
      * `sendMessage`. The Bot API takes no idempotency key and sends no later status, so an accepted send is attested by
      * Telegram's own answer and an `unknown` one is settled as such, never sent again. A party the edge holds no id for
      * is a refusal, `no_prior_contact` (a bot cannot write first): nothing left.
+     *
+     * An approver's notice carries its actions, sent as buttons whose data is each action's token; its close `replaces`
+     * the message the notice sent, which is edited in place (`editMessageText`) and loses its buttons. A button whose data
+     * Telegram would not carry back, or a message to edit that no send of this adapter's reported, is refused before
+     * anything is sent.
      */
     async send(directive: ChannelDirectiveContent): Promise<DirectiveSendOutcome> {
         const userId = await this.config.parties.recipientOf(directive.recipient_ref);
         if (userId === null) return { outcome: 'refused', attested_by: 'runtime', reason: 'no_prior_contact' };
-        const sent = await (await this.config.bot()).sendText(userId, directive.content);
+        const { content } = directive;
+        let sent: TelegramSendResult;
+        if (directive.replaces !== undefined) {
+            const messageId = messageIdOf(directive.replaces);
+            if (messageId === null) return { outcome: 'refused', attested_by: 'runtime' };
+            sent = await (await this.config.bot()).editText(userId, messageId, content);
+        } else {
+            const buttons: TelegramButton[] = (directive.actions ?? []).map((action) => ({ text: action.label, data: action.data }));
+            if (buttons.some((button) => Buffer.byteLength(button.data, 'utf8') > MAX_BUTTON_DATA_BYTES)) return { outcome: 'refused', attested_by: 'runtime' };
+            sent = await (await this.config.bot()).sendText(userId, content, ...(buttons.length === 0 ? [] : [buttons]));
+        }
         switch (sent.outcome) {
         case 'accepted': return { outcome: 'accepted', provider_message_id: providerId('message', sent.messageId), attested_by: 'channel_provider' };
         case 'refused': return { outcome: 'refused', attested_by: 'channel_provider', reason: 'provider_refused' };
